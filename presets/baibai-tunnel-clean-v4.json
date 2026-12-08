@@ -59,6 +59,34 @@
       "injection_trigger": []
     },
     {
+      "identifier": "b4t10006-8d3a-4b7f-9e41-000000000006",
+      "name": "🎨生图模型标记 · NAI 4.5（手动二选一，勿与V5同开）",
+      "enabled": false,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "[ACTIVE IMAGE MODEL: NAI 4.5 / V4.5]\nActive Backend Image Model: NAI 4.5 (`nai-diffusion-4-5-full`).\nIn the injected NAI specification and thinking checklist, lock onto **【NAI 4.5】 (Branch A)** ONLY and completely ignore Branch B (NAI V5).",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "b4t10007-8d3a-4b7f-9e41-000000000007",
+      "name": "🎨生图模型标记 · NAI V5（手动二选一，勿与4.5同开）",
+      "enabled": false,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "[ACTIVE IMAGE MODEL: NAI 5 / V5]\nActive Backend Image Model: NAI V5 (`nai-diffusion-5-full`).\nIn the injected NAI specification and thinking checklist, lock onto **【NAI V5】 (Branch B)** ONLY and completely ignore Branch A (NAI 4.5).",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
       "identifier": "b4t10002-8d3a-4b7f-9e41-000000000002",
       "name": "--/背景资料开始",
       "enabled": true,
@@ -264,6 +292,14 @@
         {
           "identifier": "b4t10001-8d3a-4b7f-9e41-000000000001",
           "enabled": true
+        },
+        {
+          "identifier": "b4t10006-8d3a-4b7f-9e41-000000000006",
+          "enabled": false
+        },
+        {
+          "identifier": "b4t10007-8d3a-4b7f-9e41-000000000007",
+          "enabled": false
         },
         {
           "identifier": "b4t10002-8d3a-4b7f-9e41-000000000002",
