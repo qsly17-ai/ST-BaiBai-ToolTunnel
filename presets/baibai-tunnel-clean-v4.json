@@ -1,0 +1,320 @@
+{
+  "temperature": 1,
+  "frequency_penalty": 0,
+  "presence_penalty": 0,
+  "top_p": 1,
+  "top_k": 0,
+  "top_a": 0,
+  "min_p": 0,
+  "repetition_penalty": 1,
+  "max_context_unlocked": true,
+  "tool_reasoning_mode": "disabled",
+  "openai_max_context": 2000000,
+  "openai_max_tokens": 65535,
+  "names_behavior": -1,
+  "send_if_empty": "",
+  "impersonation_prompt": "",
+  "new_chat_prompt": "",
+  "new_group_chat_prompt": "",
+  "new_example_chat_prompt": "",
+  "continue_nudge_prompt": "",
+  "bias_preset_selected": "Default (none)",
+  "wi_format": "{0}",
+  "scenario_format": "{{scenario}}",
+  "personality_format": "{{personality}}",
+  "group_nudge_prompt": "",
+  "stream_openai": false,
+  "assistant_prefill": "",
+  "assistant_impersonation": "",
+  "use_sysprompt": false,
+  "squash_system_messages": false,
+  "media_inlining": false,
+  "inline_image_quality": "auto",
+  "continue_prefill": false,
+  "continue_postfix": "",
+  "function_calling": false,
+  "tool_call_recurse_limit": 5,
+  "show_thoughts": true,
+  "reasoning_effort": "high",
+  "verbosity": "auto",
+  "enable_web_search": false,
+  "seed": -1,
+  "n": 1,
+  "request_images": false,
+  "request_image_aspect_ratio": "",
+  "request_image_resolution": "",
+  "prompts": [
+    {
+      "identifier": "b4t10001-8d3a-4b7f-9e41-000000000001",
+      "name": "📌工具隧道配套 · 极简视觉归档声明",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "Task: Extract structured companion-illustration metadata from the completed literary excerpt below. Do not continue the story or output narrative prose. Preserve canonical character appearance profiles, exact garment continuity, framing, lighting, and P-anchor coordinates faithfully.",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "b4t10002-8d3a-4b7f-9e41-000000000002",
+      "name": "--/背景资料开始",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "<settings>",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "worldInfoBefore",
+      "name": "💠世界书（角色定义之前）",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "charDescription",
+      "name": "💠角色描述",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "personaDescription",
+      "name": "💠用户描述",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "charPersonality",
+      "name": "💠角色性格摘要",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "scenario",
+      "name": "💠场景设定",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "worldInfoAfter",
+      "name": "💠世界书（角色定义之后）",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "dialogueExamples",
+      "name": "💠对话示例（默认关，防带偏续写）",
+      "enabled": false,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "b4t10003-8d3a-4b7f-9e41-000000000003",
+      "name": "--/背景资料结束",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "</settings>",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "chatHistory",
+      "name": "Chat History（柏宝绘任务注入槽位）",
+      "enabled": true,
+      "role": "system",
+      "system_prompt": true,
+      "marker": true,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "b4t10004-8d3a-4b7f-9e41-000000000004",
+      "name": "🧭视觉精度与完整思维链核对（system）",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "Follow the injected visual-metadata specification strictly:\n1. Character Registry: verify every named character against the appearance library and emit all required `changes[]`.\n2. Outfit Continuity: freeze and reuse exact garment visual fingerprints across `P1..Pn`.\n3. Distinct Framing & P-Anchors: choose visually distinct moments from the target excerpt only.\n4. Output Contract: provide a complete, concise verification checklist (character profiles, outfits, framing, tags) AND the single complete valid JSON object with no markdown fences and no story prose.",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "b4t10005-8d3a-4b7f-9e41-000000000005",
+      "name": "🎯思维链与JSON双确认尾锁（≤600字，user）",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "user",
+      "content": "Complete the concise `<thinking>...</thinking>` visual and character-registry check first, then immediately deliver the single valid visual-metadata JSON object (no markdown fences, no story continuation).",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "main",
+      "name": "主提示词（占位禁用，防角色卡覆盖）",
+      "enabled": false,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "",
+      "system_prompt": true,
+      "marker": false,
+      "forbid_overrides": true,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "nsfw",
+      "name": "辅助提示词（占位禁用）",
+      "enabled": false,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "",
+      "system_prompt": true,
+      "marker": false,
+      "forbid_overrides": true,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "jailbreak",
+      "name": "后置指令（占位禁用，防角色卡覆盖）",
+      "enabled": false,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "",
+      "system_prompt": true,
+      "marker": false,
+      "forbid_overrides": true,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "enhanceDefinitions",
+      "name": "增强定义（占位禁用）",
+      "enabled": false,
+      "role": "system",
+      "content": "",
+      "system_prompt": true,
+      "marker": false,
+      "forbid_overrides": true
+    }
+  ],
+  "prompt_order": [
+    {
+      "character_id": 100001,
+      "order": [
+        {
+          "identifier": "b4t10001-8d3a-4b7f-9e41-000000000001",
+          "enabled": true
+        },
+        {
+          "identifier": "b4t10002-8d3a-4b7f-9e41-000000000002",
+          "enabled": true
+        },
+        {
+          "identifier": "worldInfoBefore",
+          "enabled": true
+        },
+        {
+          "identifier": "charDescription",
+          "enabled": true
+        },
+        {
+          "identifier": "personaDescription",
+          "enabled": true
+        },
+        {
+          "identifier": "charPersonality",
+          "enabled": true
+        },
+        {
+          "identifier": "scenario",
+          "enabled": true
+        },
+        {
+          "identifier": "worldInfoAfter",
+          "enabled": true
+        },
+        {
+          "identifier": "dialogueExamples",
+          "enabled": false
+        },
+        {
+          "identifier": "b4t10003-8d3a-4b7f-9e41-000000000003",
+          "enabled": true
+        },
+        {
+          "identifier": "chatHistory",
+          "enabled": true
+        },
+        {
+          "identifier": "b4t10004-8d3a-4b7f-9e41-000000000004",
+          "enabled": true
+        },
+        {
+          "identifier": "b4t10005-8d3a-4b7f-9e41-000000000005",
+          "enabled": true
+        }
+      ]
+    }
+  ],
+  "extensions": {}
+}

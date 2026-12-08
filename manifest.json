@@ -1,0 +1,16 @@
+{
+  "display_name": "柏宝绘 · 工具隧道",
+  "loading_order": 120,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "qsly17-ai",
+  "version": "0.1.0",
+  "homePage": "https://github.com/qsly17-ai/ST-BaiBai-ToolTunnel",
+  "auto_update": false,
+  "minimum_client_version": "1.18.0",
+  "hooks": {
+    "enable": "onEnable",
+    "disable": "onDisable",
+    "clean": "onClean"
+  }
+}

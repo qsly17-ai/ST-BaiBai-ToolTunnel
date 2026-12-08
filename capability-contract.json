@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "minimum": {
+    "sillytavern": "1.18.0",
+    "tavernHelper": null
+  },
+  "requirements": [
+    {
+      "id": "host-context",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext",
+      "required": true,
+      "fallback": null
+    },
+    {
+      "id": "extension-settings",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext.extensionSettings",
+      "required": true,
+      "fallback": null
+    },
+    {
+      "id": "save-settings",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext.saveSettingsDebounced",
+      "required": false,
+      "fallback": "Settings remain active in memory for the current session even if debounced persistence is unavailable."
+    },
+    {
+      "id": "event-source",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext.eventSource",
+      "required": false,
+      "fallback": "Falls back to DOM readiness hook to mount the extension settings drawer."
+    }
+  ]
+}
