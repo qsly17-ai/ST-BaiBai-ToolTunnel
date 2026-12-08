@@ -23,4 +23,4 @@
 - **`Ny-Gemini`（`1.4.5` / `1.4.6 SogonSigon`）** — 作者：**奈亚**（Discord：`xn1060`，说明页：[rentry.org/ny-jailbreak](https://rentry.org/ny-jailbreak)）
 - **`YU`（`V1.4.6`）** — 作者：**琐聿**
 - **`Meowssiah`（`2.1.7`）** — 作者：**SoliUmbra**（Discord 类脑 OΔYΣΣEIA）
-- **`v0.86`（特图主题正文预设）** — 社区分享预设（原文件未署名作者，欢迎原作者提 Issue 补全署名）
+- **`创世回廊`（`v0.86`）** — 作者：**灰鸠**

@@ -91,7 +91,7 @@ node --test tests/tunnel.test.mjs
 | **`Ny-Gemini`（`1.4.5` / `1.4.6 SogonSigon`）** | **奈亚**（Discord：`xn1060`，说明页：[rentry.org/ny-jailbreak](https://rentry.org/ny-jailbreak)） | **工具隧道模式启发**：参考了通过 Function Calling 工具描述承载上下文 + `tool_choice: "required"` + 动态会话头/随机熵来突破 Gemini 4 高思考过滤的工程思路，并面向柏宝绘生图 JSON 完全重写为独立扩展（新增双字段 `thinking + payload` 强制思维链结构与全格式解包）；**配套预设结构启发**：参考了 1.4.6 去除冗余英文元对抗宣言、使用 `<settings>` 包裹设定槽位的极简低噪布局。 |
 | **`YU`（`V1.4.6`）** | **琐聿** | 参考了低对抗模块化分层设计、头尾精简结构与面向 Gemini 4（4a/4c/4h）高思考档位的推理通道梳理思路，帮助收敛配套预设的视觉归档框架。 |
 | **`Meowssiah`（`2.1.7`）** | **SoliUmbra**（Discord 类脑 OΔYΣΣEIA） | 参考了高思考强度下的角色背景隔离与尾部短锁收口思路，用于对齐柏宝绘 `[Format Reminder]` 前后的消息结构设计。 |
-| **`v0.86`（特图主题正文预设）** | 社区分享预设（原文件未署名作者，欢迎原作者提 Issue 补充署名与出处链接） | 初版适配柏宝绘时参考了其 SillyTavern 预设安全骨架（6 项背景标记置于 `chatHistory` 之前、关闭 `dialogueExamples`、四大默认槽位启用 `forbid_overrides: true` 防止角色卡覆盖），该安全骨架沿用至最终的 `baibai-tunnel-clean-v4.json`。 |
+| **`创世回廊`（`v0.86`）** | **灰鸠** | 初版适配柏宝绘时参考了其 SillyTavern 预设安全骨架（6 项背景标记置于 `chatHistory` 之前、关闭 `dialogueExamples`、四大默认槽位启用 `forbid_overrides: true` 防止角色卡覆盖），该安全骨架沿用至最终的 `baibai-tunnel-clean-v4.json`。 |
 
 > **版权与合规声明**：本仓库中的扩展代码（`index.js`、`core.js`、`style.css`）及配套预设（`presets/baibai-tunnel-clean-v4.json`）均为面向柏宝绘生图元数据场景独立原创编写，**未搬运、未再分发**上述任何社区预设的提示词原文或脚本代码（特别是尊重遵循 `CC BY-NC-ND 4.0` 等禁止搬运协议的作品）。如需使用上述原预设，请通过各位原作者的官方发布渠道获取。
 
