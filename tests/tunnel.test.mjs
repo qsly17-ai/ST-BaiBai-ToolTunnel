@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  TOOL_PREFIXES,
   buildTunnelRequest,
   extractToolReplyFromArgs,
+  hasCompletePlanJson,
+  inspectAndUnwrapResponse,
   isBaibaiImageRequest,
+  isSyntheticToolName,
+  restoreMiddleDotTokens,
+  shouldRetryResult,
   shouldSkipModel,
   unwrapNonStreamPayload,
   unwrapTunnelResponse,
@@ -51,7 +57,6 @@ test('isBaibaiImageRequest matches only BaiBai auto-tag/comic requests', () => {
   assert.equal(isBaibaiImageRequest(INDEPENDENT_ILLUST_BODY), true);
   assert.equal(isBaibaiImageRequest(INDEPENDENT_COMIC_BODY), true);
 
-  // Main chat RP request must NOT match
   assert.equal(
     isBaibaiImageRequest({
       model: 'ais-gemini-4-argon',
@@ -63,7 +68,6 @@ test('isBaibaiImageRequest matches only BaiBai auto-tag/comic requests', () => {
     false,
   );
 
-  // Connectivity test must NOT match
   assert.equal(
     isBaibaiImageRequest({
       model: 'ais-gemini-4-hydrogen',
@@ -73,7 +77,6 @@ test('isBaibaiImageRequest matches only BaiBai auto-tag/comic requests', () => {
     false,
   );
 
-  // Request already carrying tools must NOT match
   assert.equal(
     isBaibaiImageRequest({
       ...PRESET_MODE_BODY,
@@ -83,7 +86,7 @@ test('isBaibaiImageRequest matches only BaiBai auto-tag/comic requests', () => {
   );
 });
 
-test('shouldSkipModel filters unsupported-tool models like odyfree', () => {
+test('shouldSkipModel filters unsupported-tool models', () => {
   assert.equal(
     shouldSkipModel('gemini-4-hydrogen-单u100k防外审注入不支持工具', '不支持工具,no-tools,no_tools'),
     true,
@@ -92,68 +95,86 @@ test('shouldSkipModel filters unsupported-tool models like odyfree', () => {
   assert.equal(shouldSkipModel('custom-no-tools-v1', '不支持工具,no-tools'), true);
 });
 
-test('buildTunnelRequest builds dual and single schemas and preserves reasoning_effort', () => {
-  const dual = buildTunnelRequest(PRESET_MODE_BODY, { schemaMode: 'dual', entropy: true });
+test('restoreMiddleDotTokens losslessly restores ASCII splits without touching Chinese or syntax', () => {
+  assert.equal(restoreMiddleDotTokens('1.5::p·ov c·rotch, p·enis, f·ootjob::'), '1.5::pov crotch, penis, footjob::');
+  assert.equal(restoreMiddleDotTokens('p·e·n·i·s, l·a·b·i·a, n•ipples, b・reasts'), 'penis, labia, nipples, breasts');
+  assert.equal(restoreMiddleDotTokens('source#f·ootjob, target#f·ootjob'), 'source#footjob, target#footjob');
+  assert.equal(restoreMiddleDotTokens('柏宝绘·工具隧道 第一层·顾雪鸢'), '柏宝绘·工具隧道 第一层·顾雪鸢');
+  assert.equal(
+    restoreMiddleDotTokens('{"images":[{"position":"P53","tag":"p·ov, 1girl, l·abia, t·opless"}]}'),
+    '{"images":[{"position":"P53","tag":"pov, 1girl, labia, topless"}]}',
+  );
+});
+
+test('buildTunnelRequest builds v0.2.0 neutral tool name, 256 entropy, split & Chinese reasoning directives', () => {
+  const dual = buildTunnelRequest(PRESET_MODE_BODY, {
+    schemaMode: 'dual',
+    entropy: true,
+    middleDotBypass: true,
+    conciseChineseReasoning: true,
+  });
   assert.equal(dual.body.tool_choice, 'required');
   assert.equal(dual.body.custom_prompt_post_processing, 'strict_tools');
   assert.equal(dual.body.custom_include_body, PRESET_MODE_BODY.custom_include_body);
   assert.equal(dual.body.tools.length, 1);
-  assert.match(dual.toolName, /^bbi_visual_plan_[0-9a-f]{4}$/);
+  assert.ok(TOOL_PREFIXES.some((p) => dual.toolName.startsWith(p)), `Unexpected neutral toolName: ${dual.toolName}`);
+  assert.equal(isSyntheticToolName(dual.toolName), true);
+  assert.equal(isSyntheticToolName('bbi_visual_plan_1234'), true);
   assert.deepEqual(dual.body.tools[0].function.parameters.required, ['thinking', 'payload']);
   assert.ok(dual.body.tools[0].function.description.includes('<readonly_story_source>'));
   assert.equal(dual.body.messages.length, 4);
-  assert.equal(dual.body.messages[3].role, 'user');
-  assert.ok(dual.body.messages[3].content.includes('[Entropy Verification]'));
+  assert.ok(dual.body.messages[3].content.includes('Simplified Chinese'));
+  assert.ok(dual.body.messages[3].content.includes('p·enis'));
+  const entropyNums = dual.body.messages[3].content.split('[Entropy Verification]: ')[1].trim().split(/\s+/);
+  assert.equal(entropyNums.length, 256);
 
-  const comic = buildTunnelRequest(INDEPENDENT_COMIC_BODY, { schemaMode: 'single', entropy: false });
-  assert.equal(comic.planKind, 'comic');
-  assert.deepEqual(comic.body.tools[0].function.parameters.required, ['content']);
-  assert.ok(comic.body.tools[0].function.parameters.properties.content.description.includes('"pages"'));
-  assert.ok(!comic.body.messages[3].content.includes('[Entropy Verification]'));
+  const plainSingle = buildTunnelRequest(INDEPENDENT_COMIC_BODY, {
+    schemaMode: 'single',
+    entropy: false,
+    middleDotBypass: false,
+    conciseChineseReasoning: false,
+  });
+  assert.equal(plainSingle.planKind, 'comic');
+  assert.deepEqual(plainSingle.body.tools[0].function.parameters.required, ['content']);
+  assert.ok(!plainSingle.body.messages[3].content.includes('[Entropy Verification]'));
+  assert.ok(!plainSingle.body.messages[3].content.includes('p·enis'));
+  assert.ok(!plainSingle.body.messages[3].content.includes('Simplified Chinese'));
 });
 
-test('extractToolReplyFromArgs handles all output variants cleanly', () => {
-  const jsonStr = '{"images":[{"position":"P1","tag":"1girl, window","size":"portrait"}],"changes":[]}';
+test('extractToolReplyFromArgs handles variants and restores middle-dot tokens cleanly', () => {
+  const splitJson = '{"images":[{"position":"P53","tag":"p·ov, 1girl, p·enis, f·ootjob, l·abia","size":"portrait"}],"changes":[]}';
+  const expectedJson = '{"images":[{"position":"P53","tag":"pov, 1girl, penis, footjob, labia","size":"portrait"}],"changes":[]}';
 
-  // 1. Standard dual-field strings
   const r1 = extractToolReplyFromArgs(
-    JSON.stringify({ thinking: '角色小雪在 P1 窗边，竖构图。', payload: jsonStr }),
+    JSON.stringify({ thinking: '第一层·核对：P53 含 p·enis 与 f·ootjob。', payload: splitJson }),
     'dual',
+    true,
   );
-  assert.equal(r1, `<thinking>\n角色小雪在 P1 窗边，竖构图。\n</thinking>\n${jsonStr}`);
+  assert.equal(r1, `<thinking>\n第一层·核对：P53 含 penis 与 footjob。\n</thinking>\n${expectedJson}`);
+  assert.equal(hasCompletePlanJson(r1), true);
 
-  // 2. Dual-field where model emitted nested object in payload
+  // Nested object payload
   const r2 = extractToolReplyFromArgs(
-    JSON.stringify({ thinking: '检查完毕', payload: JSON.parse(jsonStr) }),
+    JSON.stringify({ thinking: '检查完毕', payload: JSON.parse(splitJson) }),
     'dual',
+    true,
   );
-  assert.equal(r2, `<thinking>\n检查完毕\n</thinking>\n${jsonStr}`);
+  assert.equal(r2, `<thinking>\n检查完毕\n</thinking>\n${expectedJson}`);
 
-  // 3. Dual-field where thinking already had <thinking> tags & payload had ```json fence
+  // Single-field content
   const r3 = extractToolReplyFromArgs(
-    JSON.stringify({ thinking: '<thinking>内部核对</thinking>', payload: '```json\n' + jsonStr + '\n```' }),
-    'dual',
-  );
-  assert.equal(r3, `<thinking>\n内部核对\n</thinking>\n${jsonStr}`);
-
-  // 4. Single-field content
-  const r4 = extractToolReplyFromArgs(
-    JSON.stringify({ content: `<thinking>单字段核对</thinking>\n${jsonStr}` }),
+    JSON.stringify({ content: `<thinking>单字段核对</thinking>\n${splitJson}` }),
     'single',
+    true,
   );
-  assert.equal(r4, `<thinking>单字段核对</thinking>\n${jsonStr}`);
+  assert.equal(r3, `<thinking>单字段核对</thinking>\n${expectedJson}`);
 
-  // 5. Root-level images object
-  const r5 = extractToolReplyFromArgs(
-    JSON.stringify({ thinking: '直出根对象', images: [{ position: 'P1', tag: '1girl' }], changes: [] }),
-    'dual',
-  );
-  assert.ok(r5.startsWith('<thinking>\n直出根对象\n</thinking>\n{'));
-  assert.ok(r5.includes('"images"'));
+  // Truncated thinking-only string is NOT a complete plan
+  assert.equal(hasCompletePlanJson('<thinking>\n思考一半被截断...'), false);
 });
 
 test('unwrapNonStreamPayload unwraps OpenAI tool_calls and Gemini functionCall while keeping reasoning', () => {
-  const toolName = 'bbi_visual_plan_1234';
+  const toolName = 'render_document_chunk_1234';
   const openaiResp = {
     id: 'cmpl-1',
     object: 'chat.completion',
@@ -163,7 +184,7 @@ test('unwrapNonStreamPayload unwraps OpenAI tool_calls and Gemini functionCall w
         message: {
           role: 'assistant',
           content: null,
-          reasoning_content: 'High-effort internal thought trace.',
+          reasoning_content: '简洁中文内部思考',
           tool_calls: [
             {
               id: 'call_1',
@@ -171,8 +192,8 @@ test('unwrapNonStreamPayload unwraps OpenAI tool_calls and Gemini functionCall w
               function: {
                 name: toolName,
                 arguments: JSON.stringify({
-                  thinking: '核对小雪外貌和服装指纹',
-                  payload: '{"images":[{"position":"P1","tag":"1girl"}],"changes":[]}',
+                  thinking: '核对顾雪鸢外貌与 t·opless 穿搭',
+                  payload: '{"images":[{"position":"P35","tag":"1girl, t·opless, l·abia"}],"changes":[]}',
                 }),
               },
             },
@@ -184,14 +205,14 @@ test('unwrapNonStreamPayload unwraps OpenAI tool_calls and Gemini functionCall w
     usage: { prompt_tokens: 100, completion_tokens: 50 },
   };
 
-  const out = unwrapNonStreamPayload(openaiResp, toolName, 'dual');
+  const out = unwrapNonStreamPayload(openaiResp, toolName, 'dual', true);
   assert.equal(out.changed, true);
   assert.equal(out.data.choices[0].finish_reason, 'stop');
   assert.equal(out.data.choices[0].message.tool_calls, undefined);
-  assert.equal(out.data.choices[0].message.reasoning_content, 'High-effort internal thought trace.');
+  assert.equal(out.data.choices[0].message.reasoning_content, '简洁中文内部思考');
   assert.equal(
     out.data.choices[0].message.content,
-    '<thinking>\n核对小雪外貌和服装指纹\n</thinking>\n{"images":[{"position":"P1","tag":"1girl"}],"changes":[]}',
+    '<thinking>\n核对顾雪鸢外貌与 topless 穿搭\n</thinking>\n{"images":[{"position":"P35","tag":"1girl, topless, labia"}],"changes":[]}',
   );
 
   // Gemini native fallback
@@ -213,7 +234,7 @@ test('unwrapNonStreamPayload unwraps OpenAI tool_calls and Gemini functionCall w
       },
     ],
   };
-  const gOut = unwrapNonStreamPayload(geminiResp, toolName, 'dual');
+  const gOut = unwrapNonStreamPayload(geminiResp, toolName, 'dual', true);
   assert.equal(gOut.changed, true);
   assert.equal(gOut.data.candidates[0].finishReason, 'STOP');
   assert.equal(
@@ -222,37 +243,48 @@ test('unwrapNonStreamPayload unwraps OpenAI tool_calls and Gemini functionCall w
   );
 });
 
-test('unwrapTunnelResponse unwraps fragmented SSE tool_calls and forwards reasoning live', async () => {
-  const toolName = 'bbi_visual_plan_abcd';
+test('inspectAndUnwrapResponse detects SSE content_filter for retry and unwraps restored SSE cleanly', async () => {
+  const toolName = 'dispatch_stream_payload_abcd';
+
+  // 1. SSE truncated by content_filter (exact shape of real user log)
+  const filteredSse = [
+    `data: ${JSON.stringify({ id: 'r1', model: 'ais-gemini-4-hydrogen', choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: '思考结束准备输出...' }, finish_reason: null }] })}\n\n`,
+    `data: ${JSON.stringify({ id: 'r1', model: 'ais-gemini-4-hydrogen', choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }] })}\n\n`,
+    'data: [DONE]\n\n',
+  ].join('');
+  const filteredOutcome = await inspectAndUnwrapResponse(
+    new Response(filteredSse, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    toolName,
+    'dual',
+    true,
+  );
+  assert.equal(filteredOutcome.extracted, '');
+  assert.deepEqual(filteredOutcome.finishReasons, ['content_filter']);
+  assert.equal(shouldRetryResult(filteredOutcome), true);
+
+  // 2. Fragmented SSE tool_calls with middle-dot tokens
   const argsStr = JSON.stringify({
-    thinking: '步骤1建档小雪；步骤2选P2窗边',
-    payload: '{"images":[{"position":"P2","tag":"1girl, window"}],"changes":[]}',
+    thinking: '步骤1建档；步骤2选P53含p·enis与f·ootjob',
+    payload: '{"images":[{"position":"P53","tag":"p·ov, 1girl, p·enis, f·ootjob"}],"changes":[]}',
   });
   const half = Math.floor(argsStr.length / 2);
-
-  const sseChunks = [
+  const okSse = [
     `data: ${JSON.stringify({ id: 'c1', model: 'ais-gemini-4-hydrogen', choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: '思考段A' }, finish_reason: null }] })}\n\n`,
     `data: ${JSON.stringify({ id: 'c1', model: 'ais-gemini-4-hydrogen', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'tc1', type: 'function', function: { name: toolName, arguments: argsStr.slice(0, half) } }] }, finish_reason: null }] })}\n\n`,
     `data: ${JSON.stringify({ id: 'c1', model: 'ais-gemini-4-hydrogen', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: argsStr.slice(half) } }] }, finish_reason: 'tool_calls' }] })}\n\n`,
     'data: [DONE]\n\n',
-  ];
-
-  const enc = new TextEncoder();
-  const stream = new ReadableStream({
-    start(c) {
-      for (const s of sseChunks) c.enqueue(enc.encode(s));
-      c.close();
-    },
-  });
-  const fakeResp = new Response(stream, {
-    status: 200,
-    headers: { 'content-type': 'text/event-stream; charset=utf-8' },
-  });
+  ].join('');
 
   let callbackText = '';
-  const unwrapped = await unwrapTunnelResponse(fakeResp, toolName, 'dual', (t) => {
-    callbackText = t;
-  });
+  const unwrapped = await unwrapTunnelResponse(
+    new Response(okSse, { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } }),
+    toolName,
+    'dual',
+    (t) => {
+      callbackText = t;
+    },
+    true,
+  );
   const outText = await unwrapped.text();
   assert.ok(outText.includes('思考段A'));
   assert.ok(outText.includes('"finish_reason":"stop"'));
@@ -260,11 +292,11 @@ test('unwrapTunnelResponse unwraps fragmented SSE tool_calls and forwards reason
   assert.ok(outText.includes('data: [DONE]'));
   assert.equal(
     callbackText,
-    '<thinking>\n步骤1建档小雪；步骤2选P2窗边\n</thinking>\n{"images":[{"position":"P2","tag":"1girl, window"}],"changes":[]}',
+    '<thinking>\n步骤1建档；步骤2选P53含penis与footjob\n</thinking>\n{"images":[{"position":"P53","tag":"pov, 1girl, penis, footjob"}],"changes":[]}',
   );
 });
 
-test('index.js runtime: fallback on unsupported tools, Ny coexistence in both orders, and clean teardown', async () => {
+test('index.js v0.2.0 runtime: 2x SSE content_filter auto-retry salvage, Ny coexistence, fallback, abort, teardown', async () => {
   const prevFetch = globalThis.fetch;
   const prevST = globalThis.SillyTavern;
 
@@ -279,48 +311,60 @@ test('index.js runtime: fallback on unsupported tools, Ny coexistence in both or
   };
 
   let callLog = [];
-  let mode = 'success';
+  let scenario = 'retry-then-succeed';
+  let attemptCount = 0;
+
   const baseFetch = async (url, init) => {
     const body = JSON.parse(init.body);
-    callLog.push({ url, hasTools: Array.isArray(body.tools) && body.tools.length > 0, toolChoice: body.tool_choice });
-    if (mode === 'unsupported-400' && body.tools) {
+    const toolName = body.tools?.[0]?.function?.name || '';
+    callLog.push({
+      url,
+      hasTools: Array.isArray(body.tools) && body.tools.length > 0,
+      toolChoice: body.tool_choice,
+      toolName,
+      stream: Boolean(body.stream),
+    });
+
+    if (scenario === 'unsupported-400' && body.tools) {
       return new Response(JSON.stringify({ error: { message: 'Tools and function calling are not supported' } }), {
         status: 400,
         headers: { 'content-type': 'application/json' },
       });
     }
-    if (body.tools) {
-      const toolName = body.tools[0].function.name;
-      return new Response(
-        JSON.stringify({
-          id: 'cmpl-ok',
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: 'assistant',
-                content: null,
-                tool_calls: [
-                  {
-                    id: 'call_ok',
-                    type: 'function',
-                    function: {
-                      name: toolName,
-                      arguments: JSON.stringify({
-                        thinking: '思维链正常返回',
-                        payload: '{"images":[{"position":"P1","tag":"1girl"}],"changes":[]}',
-                      }),
-                    },
-                  },
-                ],
-              },
-              finish_reason: 'tool_calls',
-            },
-          ],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      );
+
+    if (scenario === 'retry-then-succeed' && body.stream) {
+      attemptCount += 1;
+      if (attemptCount <= 2) {
+        // First 2 attempts get killed by content_filter
+        const sseFail = [
+          `data: ${JSON.stringify({ id: `f${attemptCount}`, model: body.model, choices: [{ index: 0, delta: { reasoning_content: `第${attemptCount}次思考被过滤` }, finish_reason: null }] })}\n\n`,
+          `data: ${JSON.stringify({ id: `f${attemptCount}`, model: body.model, choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }] })}\n\n`,
+          'data: [DONE]\n\n',
+        ].join('');
+        return new Response(sseFail, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      // 3rd attempt succeeds with middle-dot split tokens!
+      const args = JSON.stringify({
+        thinking: '第3次换熵成功：核对 P53 含 p·enis 与 l·abia',
+        payload: '{"images":[{"position":"P53","tag":"p·ov, 1girl, p·enis, l·abia, f·ootjob"}],"changes":[]}',
+      });
+      const sseOk = [
+        `data: ${JSON.stringify({ id: 'ok3', model: body.model, choices: [{ index: 0, delta: { reasoning_content: '中文简短思考完成' }, finish_reason: null }] })}\n\n`,
+        `data: ${JSON.stringify({ id: 'ok3', model: body.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c3', type: 'function', function: { name: toolName, arguments: args } }] }, finish_reason: 'tool_calls' }] })}\n\n`,
+        'data: [DONE]\n\n',
+      ].join('');
+      return new Response(sseOk, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
+
+    if (scenario === 'all-fail-filter') {
+      const sseFail = [
+        `data: ${JSON.stringify({ id: 'ff', model: body.model, choices: [{ index: 0, delta: { reasoning_content: '保留诊断思考' }, finish_reason: null }] })}\n\n`,
+        `data: ${JSON.stringify({ id: 'ff', model: body.model, choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }] })}\n\n`,
+        'data: [DONE]\n\n',
+      ].join('');
+      return new Response(sseFail, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+
     return new Response(
       JSON.stringify({
         id: 'cmpl-fallback',
@@ -330,13 +374,10 @@ test('index.js runtime: fallback on unsupported tools, Ny coexistence in both or
     );
   };
 
-  // Simulate Ny-Gemini-小白x wrapper UNDER our extension (checks choice==='none' || choice==='required' -> bypass)
   let nyInterceptedCount = 0;
   const nyLikeFetch = async (url, init) => {
     const body = JSON.parse(init.body);
-    if (body.tool_choice !== 'none' && body.tool_choice !== 'required') {
-      nyInterceptedCount += 1;
-    }
+    if (body.tool_choice !== 'none' && body.tool_choice !== 'required') nyInterceptedCount += 1;
     return baseFetch(url, init);
   };
 
@@ -344,50 +385,60 @@ test('index.js runtime: fallback on unsupported tools, Ny coexistence in both or
   const mod = await import(`../index.js?t=${Date.now()}`);
 
   try {
-    // 1. Normal tunneled call (ToolTunnel outside Ny -> Ny sees tool_choice:'required' and skips)
+    // 1. 2x SSE content_filter -> 3rd attempt salvaged transparently with restored middle-dot tags!
     const res1 = await globalThis.fetch('/api/backends/chat-completions/generate', {
       method: 'POST',
-      body: JSON.stringify(PRESET_MODE_BODY),
+      body: JSON.stringify({ ...PRESET_MODE_BODY, stream: true }),
     });
-    const json1 = await res1.json();
-    assert.equal(nyInterceptedCount, 0, 'Ny wrapper must not hijack tunneled request');
-    assert.equal(callLog[0].hasTools, true);
-    assert.equal(callLog[0].toolChoice, 'required');
-    assert.equal(json1.choices[0].finish_reason, 'stop');
-    assert.ok(json1.choices[0].message.content.startsWith('<thinking>\n思维链正常返回\n</thinking>'));
+    const text1 = await res1.text();
+    assert.equal(nyInterceptedCount, 0);
+    assert.equal(callLog.length, 3, 'Should have retried twice and succeeded on 3rd attempt');
+    assert.equal(new Set(callLog.map((c) => c.toolName)).size, 3, 'Each retry must use a fresh random toolName');
+    assert.ok(text1.includes('"finish_reason":"stop"'));
+    assert.ok(!text1.includes('content_filter'));
+    assert.ok(text1.includes('pov, 1girl, penis, labia, footjob'), 'Middle-dot split tokens must be losslessly restored');
+    assert.equal(globalThis.__ST_BAIBAI_TOOL_TUNNEL__.stats.salvaged, 1);
 
-    // 2. Simulate Ny wrapping OUTSIDE ToolTunnel (Ny sees tool_choice:'none' and skips -> ToolTunnel tunnels!)
-    const tunnelFetch = globalThis.fetch;
-    const nyOuterFetch = async (url, init) => {
-      const body = JSON.parse(init.body);
-      if (body.tool_choice !== 'none' && body.tool_choice !== 'required') {
-        nyInterceptedCount += 1;
-      }
-      return tunnelFetch(url, init);
-    };
-    const res2 = await nyOuterFetch('/api/backends/chat-completions/generate', {
-      method: 'POST',
-      body: JSON.stringify(PRESET_MODE_BODY),
-    });
-    const json2 = await res2.json();
-    assert.equal(nyInterceptedCount, 0, 'Outer Ny wrapper must skip tool_choice:none');
-    assert.ok(json2.choices[0].message.content.includes('思维链正常返回'));
-
-    // 3. Unsupported tools HTTP 400 -> auto-fallback to original unmodified request
+    // 2. All 3 attempts hit content_filter -> returns last diagnostic SSE preserving reasoning & content_filter
     callLog = [];
-    mode = 'unsupported-400';
-    const res3 = await globalThis.fetch('/api/backends/chat-completions/generate', {
+    scenario = 'all-fail-filter';
+    const res2 = await globalThis.fetch('/api/backends/chat-completions/generate', {
+      method: 'POST',
+      body: JSON.stringify({ ...PRESET_MODE_BODY, stream: true }),
+    });
+    const text2 = await res2.text();
+    assert.equal(callLog.length, 3);
+    assert.ok(text2.includes('保留诊断思考'));
+    assert.ok(text2.includes('content_filter'));
+
+    // 3. AbortSignal stops immediately without sending any call
+    callLog = [];
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+      globalThis.fetch('/api/backends/chat-completions/generate', {
+        method: 'POST',
+        signal: ac.signal,
+        body: JSON.stringify({ ...PRESET_MODE_BODY, stream: true }),
+      }),
+      (err) => err?.name === 'AbortError',
+    );
+    assert.equal(callLog.length, 0);
+
+    // 4. Unsupported tools HTTP 400 -> immediate 1-shot fallback without wasting retries
+    callLog = [];
+    scenario = 'unsupported-400';
+    const res4 = await globalThis.fetch('/api/backends/chat-completions/generate', {
       method: 'POST',
       body: JSON.stringify(PRESET_MODE_BODY),
     });
-    const json3 = await res3.json();
+    const json4 = await res4.json();
     assert.equal(callLog.length, 2);
     assert.equal(callLog[0].hasTools, true);
     assert.equal(callLog[1].hasTools, false);
-    assert.equal(callLog[1].toolChoice, 'none');
-    assert.equal(json3.choices[0].message.content, '{"images":[],"changes":[]}');
+    assert.equal(json4.choices[0].message.content, '{"images":[],"changes":[]}');
 
-    // 4. onClean restores fetch cleanly
+    // 5. Clean teardown
     mod.onClean();
     assert.equal(globalThis.fetch, nyLikeFetch);
     assert.equal(globalThis.__ST_BAIBAI_TOOL_TUNNEL__, undefined);

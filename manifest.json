@@ -4,7 +4,7 @@
   "js": "index.js",
   "css": "style.css",
   "author": "qsly17-ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "homePage": "https://github.com/qsly17-ai/ST-BaiBai-ToolTunnel",
   "auto_update": false,
   "minimum_client_version": "1.18.0",

@@ -1,5 +1,5 @@
 /**
- * 柏宝绘 · 工具隧道 (ST-BaiBai-ToolTunnel)
+ * 柏宝绘 · 工具隧道 (ST-BaiBai-ToolTunnel) v0.2.0
  * --------------------------------------------------------------------
  * Pure browser-side SillyTavern UI extension. Does NOT modify a single
  * line of ST-BaiBai-Image.
@@ -7,31 +7,37 @@
  * Intercepts only ST-BaiBai-Image auto-tag / comic-plan requests sent to
  * /api/backends/chat-completions/generate, rewrites them into a dedicated
  * visual-metadata Function Calling tunnel (tools + tool_choice:"required"),
- * and transparently unwraps both non-stream JSON and SSE streaming responses
- * back into standard `<thinking>...</thinking>\n{...}` content.
+ * optionally applies middle-dot output-filter splitting + concise Chinese
+ * internal reasoning + transparent fresh-entropy retries on content_filter /
+ * empty output, and unwraps both non-stream JSON and SSE responses cleanly.
  */
 
 import {
   TOOL_UNSUPPORTED_RE,
   buildTunnelRequest,
+  clampRetries,
+  inspectAndUnwrapResponse,
   isBaibaiImageRequest,
   isGenerateUrl,
   isPlainObject,
   mergeSettings,
+  shouldRetryResult,
   shouldSkipModel,
-  unwrapTunnelResponse,
 } from './core.js';
 
 const MODULE = 'baibai_tool_tunnel';
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const LOG_TAG = '[柏宝绘·工具隧道]';
-const FETCH_MARKER = '__stBaiBaiToolTunnelFetch_v1__';
+const FETCH_MARKER = '__stBaiBaiToolTunnelFetch_v2__';
 const ROOT_ID = 'bbtt_root';
+const RETRY_DELAY_MS = 350;
 
 const stats = {
   seen: 0,
   tunneled: 0,
   succeeded: 0,
+  retried: 0,
+  salvaged: 0,
   fallback: 0,
   skipped: 0,
   failed: 0,
@@ -99,7 +105,7 @@ function renderStats() {
   const el = document.querySelector('#bbtt_stats');
   if (!el) return;
   el.textContent =
-    `命中 ${stats.seen} · 隧道 ${stats.tunneled} · 解包成功 ${stats.succeeded} · 回退 ${stats.fallback} · 跳过 ${stats.skipped} · 失败 ${stats.failed}`;
+    `命中 ${stats.seen} · 成功 ${stats.succeeded} · 重试抢救 ${stats.salvaged}/${stats.retried} · 回退 ${stats.fallback} · 跳过 ${stats.skipped} · 失败 ${stats.failed}`;
 }
 
 function renderLog() {
@@ -126,6 +132,25 @@ function renderLog() {
     })
     .join('');
   box.scrollTop = box.scrollHeight;
+}
+
+function sleepAbortable(ms, signal) {
+  if (!ms || ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
 }
 
 /* ---------------- Fetch Tunnel Interceptor ---------------- */
@@ -170,78 +195,115 @@ async function handleFetch(originalFetch, input, init) {
     return originalFetch.call(globalThis, input, init);
   }
 
-  const tunneled = buildTunnelRequest(parsedBody, cfg);
-  const tunneledInit = {
-    ...(init || {}),
-    body: tunneled.bodyStr,
-  };
+  const maxAttempts = 1 + clampRetries(cfg.maxRetries, 2);
+  let lastResponse = null;
 
-  stats.tunneled += 1;
-  pushLog(
-    'info',
-    `已封装隧道 (${tunneled.schemaMode}/${tunneled.planKind}) -> tool=${tunneled.toolName} model=${modelName || '(主API)'} stream=${Boolean(parsedBody.stream)}`,
-  );
-
-  let response;
-  try {
-    response = await originalFetch.call(globalThis, input, tunneledInit);
-  } catch (err) {
-    stats.failed += 1;
-    pushLog('bad', `隧道请求网络失败: ${err instanceof Error ? err.message : String(err)}`);
-    throw err;
-  }
-
-  // Fallback when upstream explicitly rejects tools / function calling
-  if (!response.ok) {
-    let errText = '';
-    try {
-      errText = await response.clone().text();
-    } catch {
-      errText = '';
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (init?.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
     }
-    if (cfg.fallbackOnUnsupported && TOOL_UNSUPPORTED_RE.test(errText)) {
-      stats.fallback += 1;
-      pushLog('warn', `模型 ${modelName || '(未知)'} 不支持工具(HTTP ${response.status})，自动回退原始请求`);
-      return originalFetch.call(globalThis, input, init);
-    }
-    stats.failed += 1;
-    pushLog('bad', `上游返回 HTTP ${response.status}: ${errText.slice(0, 140)}`);
-    return response;
-  }
 
-  // Some proxies return HTTP 200 with JSON { error: ... } when tools are unsupported
-  const contentType = response.headers?.get?.('content-type') || '';
-  if (!contentType.toLowerCase().includes('text/event-stream')) {
+    if (attempt > 1) {
+      stats.retried += 1;
+      await sleepAbortable(RETRY_DELAY_MS, init?.signal);
+    }
+
+    const tunneled = buildTunnelRequest(parsedBody, cfg);
+    const tunneledInit = {
+      ...(init || {}),
+      body: tunneled.bodyStr,
+    };
+
+    stats.tunneled += 1;
+    pushLog(
+      'info',
+      `[${attempt}/${maxAttempts}] 封装隧道 (${tunneled.schemaMode}/${tunneled.planKind}, 拆词=${cfg.middleDotBypass ? '开' : '关'}, 中文思考=${cfg.conciseChineseReasoning ? '开' : '关'}) -> tool=${tunneled.toolName} model=${modelName || '(主API)'} stream=${Boolean(parsedBody.stream)}`,
+    );
+
+    let response;
     try {
-      const preview = await response.clone().text();
-      if (
-        cfg.fallbackOnUnsupported &&
-        preview.trimStart().startsWith('{') &&
-        preview.includes('"error"') &&
-        TOOL_UNSUPPORTED_RE.test(preview)
-      ) {
+      response = await originalFetch.call(globalThis, input, tunneledInit);
+    } catch (err) {
+      stats.failed += 1;
+      pushLog('bad', `隧道请求网络失败: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    }
+
+    // Fallback when upstream explicitly rejects tools / function calling
+    if (!response.ok) {
+      let errText = '';
+      try {
+        errText = await response.clone().text();
+      } catch {
+        errText = '';
+      }
+      if (cfg.fallbackOnUnsupported && TOOL_UNSUPPORTED_RE.test(errText)) {
         stats.fallback += 1;
-        pushLog('warn', `模型 ${modelName || '(未知)'} 返回工具不支持错误，自动回退原始请求`);
+        pushLog('warn', `模型 ${modelName || '(未知)'} 不支持工具(HTTP ${response.status})，自动回退原始请求`);
         return originalFetch.call(globalThis, input, init);
       }
-    } catch {
-      // Ignore preview read issues and continue to normal unwrap
+      stats.failed += 1;
+      pushLog('bad', `上游返回 HTTP ${response.status}: ${errText.slice(0, 140)}`);
+      return response;
     }
-  }
 
-  return unwrapTunnelResponse(response, tunneled.toolName, tunneled.schemaMode, (extracted) => {
-    if (extracted && extracted.trim()) {
+    // Check HTTP 200 JSON { error: "tools not supported" } proxy quirk
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (!contentType.toLowerCase().includes('text/event-stream')) {
+      try {
+        const preview = await response.clone().text();
+        if (
+          cfg.fallbackOnUnsupported &&
+          preview.trimStart().startsWith('{') &&
+          preview.includes('"error"') &&
+          TOOL_UNSUPPORTED_RE.test(preview)
+        ) {
+          stats.fallback += 1;
+          pushLog('warn', `模型 ${modelName || '(未知)'} 返回工具不支持错误，自动回退原始请求`);
+          return originalFetch.call(globalThis, input, init);
+        }
+      } catch {
+        // Continue to normal inspection
+      }
+    }
+
+    const outcome = await inspectAndUnwrapResponse(
+      response,
+      tunneled.toolName,
+      tunneled.schemaMode,
+      cfg.middleDotBypass,
+    );
+    lastResponse = outcome.response;
+
+    if (outcome.extracted && outcome.extracted.trim() && !shouldRetryResult(outcome)) {
       stats.succeeded += 1;
-      const hasThink = /<think(?:ing)?\b/i.test(extracted);
+      if (attempt > 1) stats.salvaged += 1;
+      const hasThink = /<think(?:ing)?\b/i.test(outcome.extracted);
       pushLog(
         'ok',
-        `隧道解包成功 (${extracted.length} 字符, 思维链=${hasThink ? '有' : '无'}, tool=${tunneled.toolName})`,
+        `[${attempt}/${maxAttempts}] 解包成功 (${outcome.extracted.length} 字符, 思维链=${hasThink ? '有' : '无'}, JSON=${outcome.hasValidPlan ? '有效' : '待校'}, tool=${tunneled.toolName})`,
       );
-    } else {
-      stats.failed += 1;
-      pushLog('warn', `隧道返回未提取到工具内容(可能是上游空回或纯文本直出, tool=${tunneled.toolName})`);
+      return outcome.response;
     }
-  });
+
+    const reasonText = outcome.finishReasons.length ? outcome.finishReasons.join(',') : 'empty';
+    if (attempt < maxAttempts && shouldRetryResult(outcome)) {
+      pushLog(
+        'warn',
+        `[${attempt}/${maxAttempts}] 命中截断/空回 (finish=${reasonText}, 有效JSON=${outcome.hasValidPlan ? '是' : '否'})，准备换熵重试...`,
+      );
+      continue;
+    }
+
+    stats.failed += 1;
+    pushLog(
+      'bad',
+      `[${attempt}/${maxAttempts}] 隧道未拿到完整生图结果 (finish=${reasonText}, 字符=${outcome.extracted.length})，返回原始诊断给柏宝绘`,
+    );
+    return outcome.response;
+  }
+
+  return lastResponse;
 }
 
 function installFetchWrapper() {
@@ -292,15 +354,39 @@ function buildSettingsMarkup(cfg) {
         <span class="bbtt-field-label">工具参数结构</span>
         <select id="bbtt_schema_mode" class="text_pole bbtt-select">
           <option value="dual" ${cfg.schemaMode === 'dual' ? 'selected' : ''}>双字段 thinking + payload（推荐，稳出思维链）</option>
-          <option value="single" ${cfg.schemaMode === 'single' ? 'selected' : ''}>单字段 content（镜像 Ny 纯字符串结构）</option>
+          <option value="single" ${cfg.schemaMode === 'single' ? 'selected' : ''}>单字段 content（镜像纯字符串结构）</option>
         </select>
       </div>
 
       <div class="bbtt-row">
         <label class="bbtt-check">
-          <input id="bbtt_entropy" type="checkbox" ${cfg.entropy ? 'checked' : ''} />
-          <span>启用动态会话头与随机熵（每轮刷新）</span>
+          <input id="bbtt_middle_dot" type="checkbox" ${cfg.middleDotBypass ? 'checked' : ''} />
+          <span>输出侧中点拆词脱敏与本地无损还原（防 content_filter 截断）</span>
         </label>
+      </div>
+
+      <div class="bbtt-row">
+        <label class="bbtt-check">
+          <input id="bbtt_cn_reasoning" type="checkbox" ${cfg.conciseChineseReasoning ? 'checked' : ''} />
+          <span>简洁中文内部思考导流（压低英文露骨词思考密度）</span>
+        </label>
+      </div>
+
+      <div class="bbtt-row">
+        <label class="bbtt-check">
+          <input id="bbtt_entropy" type="checkbox" ${cfg.entropy ? 'checked' : ''} />
+          <span>启用动态会话头与 256 组随机熵（每轮刷新）</span>
+        </label>
+      </div>
+
+      <div class="bbtt-field">
+        <span class="bbtt-field-label">命中 content_filter / 空回时隧道内自动换熵重试次数</span>
+        <select id="bbtt_max_retries" class="text_pole bbtt-select">
+          <option value="0" ${cfg.maxRetries === 0 ? 'selected' : ''}>0 次（不重试，直接交回柏宝绘）</option>
+          <option value="1" ${cfg.maxRetries === 1 ? 'selected' : ''}>1 次（最多共发 2 次）</option>
+          <option value="2" ${cfg.maxRetries === 2 ? 'selected' : ''}>2 次（推荐，最多共发 3 次）</option>
+          <option value="3" ${cfg.maxRetries === 3 ? 'selected' : ''}>3 次（最多共发 4 次）</option>
+        </select>
       </div>
 
       <div class="bbtt-row">
@@ -316,7 +402,7 @@ function buildSettingsMarkup(cfg) {
       </div>
 
       <div class="bbtt-hint">
-        仅拦截柏宝绘生图/漫画计划请求，不影响主聊天、柏宝书与渠道连通性测试。同时兼容「指定预设 / 当前预设 / 独立组装」和流式/非流式响应。
+        仅拦截柏宝绘生图/漫画计划请求，不影响主聊天、柏宝书与渠道连通性测试。中点拆词仅无损移除夹在两个英文字母之间的 <code>·</code>，绝不改动中文、JSON 或 Danbooru 语法。
       </div>
 
       <div id="bbtt_stats" class="bbtt-stats"></div>
@@ -344,8 +430,14 @@ function syncUiFromSettings() {
   if (enabledEl) enabledEl.checked = Boolean(cfg.enabled);
   const schemaEl = byId('bbtt_schema_mode');
   if (schemaEl) schemaEl.value = cfg.schemaMode;
+  const dotEl = byId('bbtt_middle_dot');
+  if (dotEl) dotEl.checked = Boolean(cfg.middleDotBypass);
+  const cnEl = byId('bbtt_cn_reasoning');
+  if (cnEl) cnEl.checked = Boolean(cfg.conciseChineseReasoning);
   const entropyEl = byId('bbtt_entropy');
   if (entropyEl) entropyEl.checked = Boolean(cfg.entropy);
+  const retryEl = byId('bbtt_max_retries');
+  if (retryEl) retryEl.value = String(cfg.maxRetries);
   const fallbackEl = byId('bbtt_fallback');
   if (fallbackEl) fallbackEl.checked = Boolean(cfg.fallbackOnUnsupported);
   const excludeEl = byId('bbtt_exclude_models');
@@ -387,10 +479,28 @@ function mountSettingsUi() {
     saveSettings();
     pushLog('info', `参数结构已切换为: ${s.schemaMode}`);
   });
+  byId('bbtt_middle_dot')?.addEventListener('change', (ev) => {
+    const s = getSettings();
+    s.middleDotBypass = Boolean(ev.target.checked);
+    saveSettings();
+    pushLog('info', `输出侧中点拆词脱敏: ${s.middleDotBypass ? '已开启' : '已关闭'}`);
+  });
+  byId('bbtt_cn_reasoning')?.addEventListener('change', (ev) => {
+    const s = getSettings();
+    s.conciseChineseReasoning = Boolean(ev.target.checked);
+    saveSettings();
+    pushLog('info', `简洁中文思考导流: ${s.conciseChineseReasoning ? '已开启' : '已关闭'}`);
+  });
   byId('bbtt_entropy')?.addEventListener('change', (ev) => {
     const s = getSettings();
     s.entropy = Boolean(ev.target.checked);
     saveSettings();
+  });
+  byId('bbtt_max_retries')?.addEventListener('change', (ev) => {
+    const s = getSettings();
+    s.maxRetries = clampRetries(ev.target.value, 2);
+    saveSettings();
+    pushLog('info', `截断/空回自动重试次数设为: ${s.maxRetries}`);
   });
   byId('bbtt_fallback')?.addEventListener('change', (ev) => {
     const s = getSettings();
